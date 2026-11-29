@@ -44,6 +44,8 @@ def open_plan(conn, estimate_id, user_id):
     forecast = estimate(conn, estimate_id)
     if forecast["job_status"] != "succeeded":
         raise DomainError(409, "Wait for the workload estimate to complete")
+    if not (forecast["result"] or {}).get("reserve_ready"):
+        raise DomainError(409, "Reserve backtests are incomplete, so no quota plan can open for this estimate")
     stop(conn, forecast["stop_id"], lock=True)
     pending_day(conn, forecast["stop_id"], forecast["target_on"])
     created = conn.execute(

@@ -25,3 +25,9 @@ def list_estimates(stop_id: int, _=Depends(allow())):
 def get_estimate(estimate_id: int, _=Depends(allow())):
     with transaction() as conn:
         return forecasts.estimate(conn, estimate_id)
+
+
+@router.get("/estimates/{estimate_id}/sources")
+def get_sources(estimate_id: int, _=Depends(allow())):
+    with transaction() as conn:
+        return forecasts.sources(conn, estimate_id)

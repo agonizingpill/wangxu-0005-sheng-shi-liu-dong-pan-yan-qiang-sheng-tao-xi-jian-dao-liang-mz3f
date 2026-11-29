@@ -40,6 +40,10 @@ class ArrivalCount(Input):
     received_sleeves: int = Field(ge=0, le=1000)
 
 
+class IntakeStatus(Input):
+    intake_stopped: bool
+
+
 class EstimateRequest(Input):
     target_on: date
 

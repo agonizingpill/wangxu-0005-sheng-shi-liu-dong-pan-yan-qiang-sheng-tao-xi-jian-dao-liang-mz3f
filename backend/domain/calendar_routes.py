@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from core.access import allow
 from core.db import transaction
 from domain import calendars
-from domain.contracts import ArrivalCount, Stop, WashDay
+from domain.contracts import ArrivalCount, IntakeStatus, Stop, WashDay
 
 router = APIRouter(prefix="/stops", tags=["Tour calendar"])
 
@@ -43,3 +43,9 @@ def add_day(stop_id: int, work_on: date, body: WashDay, _=Depends(allow("operato
 def put_arrivals(stop_id: int, work_on: date, body: ArrivalCount, _=Depends(allow("operator", "admin"))):
     with transaction() as conn:
         return calendars.count_arrivals(conn, stop_id, work_on, body)
+
+
+@router.put("/{stop_id}/wash-days/{work_on}/intake-status")
+def put_intake_status(stop_id: int, work_on: date, body: IntakeStatus, _=Depends(allow("operator", "admin"))):
+    with transaction() as conn:
+        return calendars.sign_intake_status(conn, stop_id, work_on, body)

@@ -18,13 +18,22 @@ def request_forecast(conn, stop_id, target_on):
     registered_stop = stop(conn, stop_id, lock=True)
     existing = conn.execute(DETAIL + "WHERE e.stop_id=%s AND e.target_on=%s", (stop_id, target_on)).fetchone()
     if existing is not None and existing["job_status"] != "failed":
-        return existing
+        result = existing["result"] or {}
+        if existing["job_status"] != "succeeded" or result.get("reserve_ready", False):
+            return existing
+        # 三天误差算不全的估量保留可查，目标日可另接单；已有配额计划的估量不可改写。
+        planned = conn.execute(
+            "SELECT 1 FROM quota_plans WHERE estimate_id=%s", (existing["id"],)
+        ).fetchone()
+        if planned is not None:
+            return existing
     history = snapshot(conn, registered_stop, target_on)
     job = enqueue(conn, KIND, {"stop_id": stop_id, "target_on": target_on.isoformat()})
     conn.execute(
         """
         INSERT INTO wash_estimates(stop_id,target_on,job_id,history) VALUES (%s,%s,%s,%s)
-        ON CONFLICT (stop_id,target_on) DO UPDATE SET job_id=excluded.job_id, history=excluded.history
+        ON CONFLICT (stop_id,target_on) DO UPDATE
+        SET job_id=excluded.job_id, history=excluded.history, result=NULL
         """,
         (stop_id, target_on, job["id"], Jsonb(history)),
     )
@@ -55,3 +64,26 @@ def estimates(conn, stop_id):
            JOIN jobs j ON j.id=e.job_id WHERE e.stop_id=%s ORDER BY e.target_on DESC""",
         (stop_id,),
     ).fetchall()
+
+
+def sources(conn, estimate_id):
+    row = estimate(conn, estimate_id)
+    result = row["result"] or {}
+    return {
+        "estimate_id": row["id"],
+        "stop_id": row["stop_id"],
+        "target_on": row["target_on"],
+        "estimate_days": [
+            {"date": day["date"], "received_sleeves": day["sleeves"],
+             "intake_stopped": day["intake_stopped"], "signed_at": day["signed_at"]}
+            for day in row["history"] if day["open"] and day["signed"]
+        ],
+        "excluded_unsigned_days": [
+            day["date"] for day in row["history"] if day["open"] and not day["signed"]
+        ],
+        "reserve_ready": result.get("reserve_ready"),
+        "reserve_backtests": [
+            {"date": test["date"], "status": test["status"], "source_dates": test["source_dates"]}
+            for test in result.get("backtests", [])
+        ],
+    }

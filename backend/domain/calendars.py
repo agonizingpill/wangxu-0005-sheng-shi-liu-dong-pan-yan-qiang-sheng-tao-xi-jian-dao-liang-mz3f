@@ -29,17 +29,22 @@ def add_stop(conn, form, *, seed=False):
     return row or conn.execute("SELECT * FROM tour_stops WHERE stop_code=%s", (form.stop_code,)).fetchone()
 
 
-def add_day(conn, stop_id, work_on, form, *, seed=False, received=None):
+def add_day(conn, stop_id, work_on, form, *, seed=False, received=None, intake_stopped=None, signed_at=None):
     calendar = stop(conn, stop_id, lock=True)
     if not calendar["starts_on"] <= work_on <= calendar["ends_on"]:
         raise DomainError(409, "Wash day falls outside the tour stop")
     conflict = " ON CONFLICT(stop_id,work_on) DO NOTHING" if seed else ""
     return conn.execute(
         """
-        INSERT INTO wash_days(stop_id,work_on,is_open,closure_note,received_sleeves)
-        VALUES (%s,%s,%s,%s,%s)
+        INSERT INTO wash_days(stop_id,work_on,is_open,closure_note,received_sleeves,
+                              intake_stopped,received_signed_at,status_signed_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
         """ + conflict + " RETURNING *",
-        (stop_id, work_on, form.is_open, form.closure_note, received),
+        (
+            stop_id, work_on, form.is_open, form.closure_note, received, intake_stopped,
+            signed_at if received is not None else None,
+            signed_at if intake_stopped is not None else None,
+        ),
     ).fetchone()
 
 
@@ -60,8 +65,29 @@ def count_arrivals(conn, stop_id, work_on, form):
             return registered
         raise DomainError(409, "An observed count has already been recorded")
     return conn.execute(
-        "UPDATE wash_days SET received_sleeves=%s WHERE stop_id=%s AND work_on=%s RETURNING *",
+        """
+        UPDATE wash_days SET received_sleeves=%s, received_signed_at=now()
+        WHERE stop_id=%s AND work_on=%s RETURNING *
+        """,
         (form.received_sleeves, stop_id, work_on),
+    ).fetchone()
+
+
+def sign_intake_status(conn, stop_id, work_on, form):
+    stop(conn, stop_id, lock=True)
+    registered = day(conn, stop_id, work_on)
+    if not registered["is_open"]:
+        raise DomainError(409, "A scheduled closure has no intake status to sign")
+    if registered["intake_stopped"] is not None:
+        if registered["intake_stopped"] == form.intake_stopped:
+            return registered
+        raise DomainError(409, "The intake status has already been signed")
+    return conn.execute(
+        """
+        UPDATE wash_days SET intake_stopped=%s, status_signed_at=now()
+        WHERE stop_id=%s AND work_on=%s RETURNING *
+        """,
+        (form.intake_stopped, stop_id, work_on),
     ).fetchone()
 
 
